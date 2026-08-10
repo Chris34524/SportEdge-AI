@@ -36,3 +36,6 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.16.2",
 ]
+
+[tool.uv.build-backend]
+module-name = "football_prediction"

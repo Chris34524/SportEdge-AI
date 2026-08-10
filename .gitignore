@@ -50,3 +50,8 @@ Thumbs.db
 # Temporary files
 *.tmp
 *.swp
+
+# Python build artifacts
+dist/
+build/
+*.egg-info/
