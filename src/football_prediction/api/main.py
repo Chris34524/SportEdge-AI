@@ -3,10 +3,13 @@ from typing import Any
 import redis
 from fastapi import FastAPI
 from minio import Minio
+from minio.error import S3Error
+from redis.exceptions import RedisError
 from sqlalchemy import create_engine, text
+from sqlalchemy.exc import SQLAlchemyError
+from urllib3.exceptions import HTTPError
 
 from football_prediction.core.config import get_settings
-
 
 settings = get_settings()
 
@@ -42,11 +45,14 @@ def health_ready() -> dict[str, Any]:
             settings.database_url,
             pool_pre_ping=True,
         )
+
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))
+
         engine.dispose()
         dependencies["postgres"] = "ok"
-    except Exception:
+
+    except SQLAlchemyError:
         dependencies["postgres"] = "error"
 
     try:
@@ -54,9 +60,11 @@ def health_ready() -> dict[str, Any]:
             settings.redis_url,
             socket_connect_timeout=2,
         )
+
         redis_client.ping()
         dependencies["redis"] = "ok"
-    except Exception:
+
+    except (RedisError, OSError):
         dependencies["redis"] = "error"
 
     try:
@@ -66,15 +74,14 @@ def health_ready() -> dict[str, Any]:
             secret_key=settings.minio_secret_key,
             secure=settings.minio_secure,
         )
+
         minio_client.list_buckets()
         dependencies["minio"] = "ok"
-    except Exception:
+
+    except (S3Error, HTTPError, OSError):
         dependencies["minio"] = "error"
 
-    ready = all(
-        status == "ok"
-        for status in dependencies.values()
-    )
+    ready = all(status == "ok" for status in dependencies.values())
 
     return {
         "status": "ready" if ready else "degraded",

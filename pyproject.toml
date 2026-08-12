@@ -39,3 +39,9 @@ dev = [
 
 [tool.uv.build-backend]
 module-name = "football_prediction"
+
+[tool.mypy]
+plugins = ["pydantic.mypy"]
+python_version = "3.12"
+check_untyped_defs = true
+warn_unused_ignores = true
