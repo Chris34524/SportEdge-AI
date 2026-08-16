@@ -85,6 +85,7 @@ def normalize_matches(
         pl.lit(str(source_snapshot_id) if source_snapshot_id is not None else None).alias(
             "source_snapshot_id"
         ),
+        pl.lit(None, dtype=pl.String).alias("source_fixture_id"),
         pl.lit(season_code).alias("season_code"),
         pl.lit(league_code).alias("league_code"),
         pl.lit(league_name or LEAGUE_NAMES.get(league_code, league_code)).alias("league_name"),
@@ -94,7 +95,7 @@ def normalize_matches(
         _text_column(source_frame, "AwayTeam").alias("away_team"),
         _text_column(source_frame, "FTR").alias("result"),
         _text_column(source_frame, "HTR").alias("result_ht"),
-        pl.lit(None, dtype=pl.Datetime).alias("event_time"),
+        pl.lit(None, dtype=pl.Datetime(time_zone="UTC")).alias("event_time"),
         pl.lit(collected_at).alias("collected_at"),
     ]
     expressions.extend(
@@ -111,6 +112,7 @@ def normalize_matches(
             "source",
             "source_url",
             "source_snapshot_id",
+            "source_fixture_id",
             "season_code",
             "league_code",
             "league_name",

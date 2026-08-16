@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 from datetime import UTC, datetime
-from io import BytesIO
 from pathlib import Path
 
 import httpx
@@ -13,7 +12,6 @@ from sqlalchemy.orm import Session
 from football_prediction.core.config import get_settings
 from football_prediction.db.session import SessionLocal
 from football_prediction.domain.ingestion import IngestionRun, SourceSnapshot
-from football_prediction.ingestion.contracts import AvailabilityBasis
 from football_prediction.ingestion.football_data_uk import build_url, download_csv
 from football_prediction.normalization.football_data_uk import (
     deduplicate_matches,
@@ -21,8 +19,7 @@ from football_prediction.normalization.football_data_uk import (
     validate_matches,
 )
 from football_prediction.storage.bronze import (
-    build_bronze_object_key,
-    sha256_bytes,
+    store_bronze_snapshot,
 )
 from football_prediction.storage.minio_client import build_minio_client, ensure_bucket
 
@@ -46,43 +43,22 @@ def _store_snapshot(
     requested_at: datetime,
     collected_at: datetime,
 ) -> SourceSnapshot:
-    content_sha256 = sha256_bytes(payload)
-    object_key = build_bronze_object_key(
+    return store_bronze_snapshot(
+        client=client,
+        bucket=bucket,
+        session=session,
+        run=run,
+        payload=payload,
         source=SOURCE,
         dataset=DATASET,
-        run_id=run.id,
-        collected_at=collected_at,
-        content_sha256=content_sha256,
+        source_url=source_url,
+        media_type=MEDIA_TYPE,
         extension="csv",
+        requested_at=requested_at,
+        collected_at=collected_at,
         season_code=season_code,
         league_code=league_code,
     )
-    client.put_object(
-        bucket,
-        object_key,
-        BytesIO(payload),
-        length=len(payload),
-        content_type=MEDIA_TYPE,
-    )
-
-    snapshot = SourceSnapshot(
-        ingestion_run_id=run.id,
-        source_uri=source_url,
-        object_key=object_key,
-        content_sha256=content_sha256,
-        media_type=MEDIA_TYPE,
-        http_status=200,
-        requested_at=requested_at,
-        collected_at=collected_at,
-        source_published_at=None,
-        available_at=collected_at,
-        availability_basis=AvailabilityBasis.COLLECTED.value,
-        schema_version="football-data-uk-v1",
-        byte_size=len(payload),
-    )
-    session.add(snapshot)
-    session.flush()
-    return snapshot
 
 
 def _write_silver(frame: pl.DataFrame, output_path: Path) -> None:

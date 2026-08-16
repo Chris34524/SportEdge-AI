@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     minio_secure: bool = False
     minio_bucket_bronze: str = "sportedge-bronze"
 
+    api_football_key: str | None = None
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

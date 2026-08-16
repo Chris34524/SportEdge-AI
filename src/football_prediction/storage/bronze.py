@@ -1,7 +1,13 @@
 import hashlib
 import re
 from datetime import UTC, datetime
+from io import BytesIO
 from uuid import UUID
+
+from minio import Minio
+from sqlalchemy.orm import Session
+
+from football_prediction.domain.ingestion import IngestionRun, SourceSnapshot
 
 _PATH_COMPONENT_PATTERN = re.compile(r"[^a-z0-9]+")
 
@@ -74,3 +80,58 @@ def build_bronze_object_key(
         f"run_id={run_id}/"
         f"{content_sha256}.{normalized_extension}"
     )
+
+
+def store_bronze_snapshot(
+    *,
+    client: Minio,
+    bucket: str,
+    session: Session,
+    run: IngestionRun,
+    payload: bytes,
+    source: str,
+    dataset: str,
+    source_url: str,
+    media_type: str,
+    extension: str,
+    requested_at: datetime,
+    collected_at: datetime,
+    season_code: str | None = None,
+    league_code: str | None = None,
+) -> SourceSnapshot:
+    content_sha256 = sha256_bytes(payload)
+    object_key = build_bronze_object_key(
+        source=source,
+        dataset=dataset,
+        run_id=run.id,
+        collected_at=collected_at,
+        content_sha256=content_sha256,
+        extension=extension,
+        season_code=season_code,
+        league_code=league_code,
+    )
+    client.put_object(
+        bucket,
+        object_key,
+        BytesIO(payload),
+        length=len(payload),
+        content_type=media_type,
+    )
+    snapshot = SourceSnapshot(
+        ingestion_run_id=run.id,
+        source_uri=source_url,
+        object_key=object_key,
+        content_sha256=content_sha256,
+        media_type=media_type,
+        http_status=200,
+        requested_at=requested_at,
+        collected_at=collected_at,
+        source_published_at=None,
+        available_at=collected_at,
+        availability_basis="collected",
+        schema_version="1",
+        byte_size=len(payload),
+    )
+    session.add(snapshot)
+    session.flush()
+    return snapshot
