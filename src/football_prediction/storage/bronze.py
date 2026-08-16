@@ -34,6 +34,8 @@ def build_bronze_object_key(
     collected_at: datetime,
     content_sha256: str,
     extension: str,
+    season_code: str | None = None,
+    league_code: str | None = None,
 ) -> str:
     if collected_at.tzinfo is None or collected_at.utcoffset() is None:
         raise ValueError("collected_at must be timezone-aware")
@@ -55,10 +57,17 @@ def build_bronze_object_key(
 
     collected_utc = collected_at.astimezone(UTC)
 
+    partition = ""
+    if season_code is not None:
+        partition += f"season={normalize_path_component(season_code)}/"
+    if league_code is not None:
+        partition += f"league={normalize_path_component(league_code)}/"
+
     return (
         "bronze/"
         f"source={normalized_source}/"
         f"dataset={normalized_dataset}/"
+        f"{partition}"
         f"year={collected_utc:%Y}/"
         f"month={collected_utc:%m}/"
         f"day={collected_utc:%d}/"
