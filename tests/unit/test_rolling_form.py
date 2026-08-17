@@ -60,6 +60,61 @@ def _row(features: pl.DataFrame, match_key: str) -> dict[str, object]:
     return features.filter(pl.col("match_key") == match_key).row(0, named=True)
 
 
+def _history_last_ten() -> pl.DataFrame:
+    points = [3, 1, 0, 3, 3, 1, 0, 3, 1, 3, 0, 3, 1]
+    results = [
+        "W",
+        "D",
+        "L",
+        "W",
+        "W",
+        "D",
+        "L",
+        "W",
+        "D",
+        "W",
+        "L",
+        "W",
+        "D",
+    ]
+    dates = [date(2025, 1, 1) + timedelta(days=7 * index) for index in range(13)]
+    return pl.DataFrame(
+        {
+            "match_key": [f"last10-{index}" for index in range(13)],
+            "source": ["test"] * 13,
+            "source_fixture_id": [None] * 13,
+            "source_snapshot_id": ["snapshot"] * 13,
+            "season_code": ["2425"] * 10 + ["2526"] * 3,
+            "league_code": ["MX1"] * 13,
+            "league_name": ["Liga MX"] * 13,
+            "match_date": dates,
+            "event_time": [datetime.combine(value, datetime.min.time(), tzinfo=UTC) for value in dates],
+            "kickoff_time": ["20:00"] * 13,
+            "team": ["Juarez"] * 13,
+            "opponent": [f"Opponent {index}" for index in range(13)],
+            "team_source_name": ["FC Juarez"] * 10 + ["Juarez"] * 3,
+            "opponent_source_name": [f"Opponent {index}" for index in range(13)],
+            "venue": ["HOME"] * 13,
+            "is_home": [True] * 13,
+            "previous_match_date": [None, *dates[:-1]],
+            "matches_played_before": list(range(13)),
+            "points": points,
+            "win": [value == "W" for value in results],
+            "draw": [value == "D" for value in results],
+            "loss": [value == "L" for value in results],
+            "goals_for": [2, 1, 0, 3, 2, 1, 0, 2, 1, 3, 0, 4, 1],
+            "goals_against": [0, 1, 2, 1, 0, 1, 3, 0, 1, 1, 2, 0, 1],
+            "result_for": results,
+            "shots_for": [10.0 + index for index in range(13)],
+            "shots_against": [5.0 + index for index in range(13)],
+            "shots_on_target_for": [4.0 + index for index in range(13)],
+            "shots_on_target_against": [2.0 + index for index in range(13)],
+            "corners_for": [3.0 + index for index in range(13)],
+            "corners_against": [1.0 + index for index in range(13)],
+        }
+    )
+
+
 def test_last_five_result_features_and_support() -> None:
     features = build_rolling_form_features(_history())
 
@@ -238,3 +293,82 @@ def test_cli_window_validation_and_help() -> None:
         parse_args(["--window", "0"])
     with pytest.raises(SystemExit):
         parse_args(["--help"])
+
+def test_last_ten_warmup_results_and_dynamic_columns() -> None:
+    features = build_rolling_form_features(_history_last_ten(), window_size=10)
+
+    assert _row(features, "last10-0")["matches_available_last_10"] == 0
+    assert _row(features, "last10-9")["matches_available_last_10"] == 9
+    eleventh = _row(features, "last10-10")
+    assert eleventh["matches_available_last_10"] == 10
+    assert eleventh["points_sum_last_10"] == 18
+    assert eleventh["ppg_last_10"] == 1.8
+    assert eleventh["wins_last_10"] == 5
+    assert eleventh["draws_last_10"] == 3
+    assert eleventh["losses_last_10"] == 2
+    assert eleventh["goals_for_sum_last_10"] == 15
+    assert eleventh["goals_against_sum_last_10"] == 10
+    assert eleventh["goal_difference_sum_last_10"] == 5
+    assert eleventh["goal_difference_avg_last_10"] == 0.5
+    assert eleventh["shots_observations_last_10"] == 10
+    assert "points_sum_last_5" not in features.columns
+    assert _row(features, "last10-9")["points_sum_last_10"] is None
+
+
+def test_last_ten_mutations_use_exactly_previous_ten_matches() -> None:
+    baseline = build_rolling_form_features(_history_last_ten(), window_size=10)
+    target_key = "last10-11"
+    baseline_target = _row(baseline, target_key)
+
+    def changed_points(match_key: str, value: int) -> pl.DataFrame:
+        return _history_last_ten().with_columns(
+            pl.when(pl.col("match_key") == match_key)
+            .then(pl.lit(value))
+            .otherwise(pl.col("points"))
+            .alias("points")
+        )
+
+    assert _row(build_rolling_form_features(changed_points("last10-11", 99), 10), target_key)["points_sum_last_10"] == baseline_target["points_sum_last_10"]
+    assert _row(build_rolling_form_features(changed_points("last10-12", 99), 10), target_key)["points_sum_last_10"] == baseline_target["points_sum_last_10"]
+    assert _row(build_rolling_form_features(changed_points("last10-10", 99), 10), target_key)["points_sum_last_10"] != baseline_target["points_sum_last_10"]
+    assert _row(build_rolling_form_features(changed_points("last10-1", 99), 10), target_key)["points_sum_last_10"] != baseline_target["points_sum_last_10"]
+    assert _row(build_rolling_form_features(changed_points("last10-0", 99), 10), target_key)["points_sum_last_10"] == baseline_target["points_sum_last_10"]
+
+
+def test_last_five_and_last_ten_are_isolated() -> None:
+    history = _history_last_ten()
+    last_five = _row(build_rolling_form_features(history, window_size=5), "last10-10")
+    last_ten = _row(build_rolling_form_features(history, window_size=10), "last10-10")
+
+    assert last_five["points_sum_last_5"] == 8
+    assert last_ten["points_sum_last_10"] == 18
+
+
+def test_last_ten_determinism_league_separation_and_null_stats() -> None:
+    history = _history_last_ten()
+    ordered = build_rolling_form_features(history, window_size=10)
+    shuffled = build_rolling_form_features(history.sample(fraction=1.0, seed=11), window_size=10)
+    assert ordered.equals(shuffled)
+
+    mx2 = history.head(1).with_columns(
+        pl.lit("MX2").alias("league_code"),
+        pl.lit("mx2-last10-0").alias("match_key"),
+    )
+    separated = build_rolling_form_features(pl.concat([history, mx2]), window_size=10)
+    assert _row(separated, "last10-10")["matches_available_last_10"] == 10
+    assert _row(separated, "mx2-last10-0")["matches_available_last_10"] == 0
+
+    incomplete = history.with_columns(
+        pl.when(pl.col("match_key") == "last10-4")
+        .then(pl.lit(None, dtype=pl.Float64))
+        .otherwise(pl.col("shots_against"))
+        .alias("shots_against")
+    )
+    incomplete_target = _row(build_rolling_form_features(incomplete, window_size=10), "last10-10")
+    assert incomplete_target["shots_observations_last_10"] == 9
+    assert incomplete_target["shots_against_avg_last_10"] is None
+
+
+def test_cli_derives_last_ten_output_and_respects_custom_path() -> None:
+    assert parse_args(["--window", "10"]).output == Path("data/gold/team_features_last_10.parquet")
+    assert parse_args(["--window", "10", "--output", "custom.parquet"]).output == Path("custom.parquet")
