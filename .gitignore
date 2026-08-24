@@ -35,6 +35,7 @@ data/silver/
 data/gold/
 
 # ML artifacts
+data/models/
 artifacts/
 models/
 mlruns/
